@@ -1,0 +1,14 @@
+{
+    "Name": "Plati's Chocobo Colors",
+    "Author": "Plati",
+    "Punchline": "Alpha: pick a color for your chocobo and get the fruit to feed it.",
+    "Description": "Alpha test version. Reads your companion chocobo's current plumage color, works out the fruit for the color you want, and shows a feeding order that never leaves the 0-255 range. Every fruit the game confirms is tracked, and Auto feed can feed the rest for you through the stable's own windows. Shows when the new color applies.",
+    "ApplicableVersion": "any",
+    "Tags": [
+        "chocobo",
+        "companion",
+        "color",
+        "dye",
+        "plati"
+    ]
+}
