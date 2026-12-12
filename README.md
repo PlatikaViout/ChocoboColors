@@ -13,6 +13,7 @@ A Dalamud plugin for recoloring your companion chocobo. It reads the chocobo's c
 - Always watching: every fruit the game confirms is added to the list, whether you feed by hand or with auto feed. Feeding a different fruit than planned is fine; the rest is worked out again.
 - **Auto feed** feeds the rest of the list through the game's own windows, one fruit at a time.
 - Shows when the new color applies (six hours after the first fruit) and notices when it arrives.
+- Notices a feeding cycle it didn't see (one started while the plugin wasn't running) when you open Tend to Chocobo, and tells you to wait for that color first instead of planning from the wrong starting point.
 
 ## How to use
 
@@ -75,9 +76,10 @@ This is the community model, not a formula from Square Enix: each fruit moves R,
 
 - **Current color:** byte `0x45` of `UIState → Buddy → CompanionInfo` (a Stain row). ClientStructs names byte `0x40` `CurrentColorStainId`, but in game that byte holds the color before the last change.
 - **Opening with Tend to Chocobo:** the stable's chocobo window is the `HousingMyChocobo` addon.
+- **Running cycle:** `HousingMyChocobo` value 4 is 1 while a feeding cycle runs, and value 2 holds "Plumage change possible in <time>." (Addon row 6545). The plugin reads both when the window opens. A cycle it didn't see makes it wait for the new color; a running cycle sets its timer; no cycle clears a list it still had. It acts on the window only once no fruit is on its way (10 seconds after a fruit leaves the inventory), so a fruit fed a moment ago doesn't look like an unseen cycle.
 - **Feeding detection:** the game's log messages arrive about six seconds after a fruit is picked. LogMessage 4495 "devours the <fruit>" names the fruit; 4643 "ready for change in 6 hours" starts a new sequence and 4644 "ready for change in <time>" continues it. If a confirmed fruit isn't named, the plugin takes a fruit that left the inventory in the 15 seconds before, so selling or moving fruit isn't counted. 4668 "will no longer change" marks the sequence as failed, 4642 is a Han Lemon, and 4497 / 4499 end it, as does fetching the chocobo from the stable (`PlayerStateFlag.IsBuddyInStable`).
 - **Auto feed** clicks what you would: **Feed** in `HousingMyChocobo`, then the fruit's item menu in the inventory's "Select an item to feed your chocobo" mode (`AgentInventoryContext.OpenForItemSlot`), then **Feed** in that `ContextMenu`. Before each click it checks the entry's text against the game's own "Feed" labels (Addon sheet) and the item in the slot, and it waits for the game to confirm each fruit before the next. It's off while the list is missing fruits the game confirmed. It logs its steps to the Dalamud log (`[autofeed]` lines).
-- **Not readable:** the fruit already fed in the current six-hour window and the color it will produce. The game doesn't seem to keep them on the client: companion bytes `0x3E–0x4F` stayed the same through nine feedings. 4496 "beginning to grow new feathers" follows every fruit, so it doesn't mark a color boundary either.
+- **Not readable:** which fruit is already in the current six-hour cycle and the color it will produce. The game doesn't seem to keep them on the client: companion bytes `0x3E–0x4F` stayed the same through nine feedings. 4496 "beginning to grow new feathers" follows every fruit, so it doesn't mark a color boundary either.
 
 ## License
 

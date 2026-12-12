@@ -44,9 +44,6 @@ public sealed class Feeding
     /// <summary>The chocobo's current color as read from the game (0 = not loaded).</summary>
     public byte LiveStainId { get; internal set; }
 
-    /// <summary>The raw values behind the color, for troubleshooting.</summary>
-    public string RawReadings { get; internal set; } = "";
-
     /// <summary>How the last feeding ended, shown until the next one starts.</summary>
     public string? LastNews { get; private set; }
 
@@ -125,7 +122,7 @@ public sealed class Feeding
     public int? NextFruit()
     {
         var hasStart = TryGetStartColor(out var start);
-        if ((!hasStart && config.Feeding is null) || config.Feeding is { LemonFed: true })
+        if ((!hasStart && config.Feeding is null) || config.Feeding is { LemonFed: true } or { UnknownEarlier: true })
             return null;
 
         var target = Table.TryGetByStain(config.TargetStainId, out var t) ? t : Table.Colors[0];
@@ -164,7 +161,8 @@ public sealed class Feeding
         if (byHand && state.UnknownFruits > 0)
             state.UnknownFruits--;
         state.Fed.Add(fruit);
-        state.FirstFedUtc ??= DateTime.UtcNow;
+        if (!state.UnknownEarlier)
+            state.FirstFedUtc ??= DateTime.UtcNow;
         if (!IsPrefix(state.Fed, state.Plan))
             Replan(state);
         config.Save();
@@ -205,6 +203,39 @@ public sealed class Feeding
             return;
 
         state.GameNote = note;
+        config.Save();
+    }
+
+    /// <summary>
+    /// The game shows a feeding cycle the plugin didn't see: the fruits already in it are unknown, so there's nothing
+    /// to plan until the new color applies.
+    /// </summary>
+    public void BeginUnseenCycle(DateTime? endsUtc)
+    {
+        config.Feeding = new FeedingState
+        {
+            StartStainId = TryGetStartColor(out var c) ? c.StainId : ColorTable.DesertYellowStainId,
+            LiveStainIdAtStart = LiveStainId,
+            TargetStainId = config.TargetStainId,
+            Mode = config.Mode,
+            FirstFedUtc = endsUtc - ColorDelay,
+            UnknownEarlier = true,
+        };
+        LastNews = null;
+        config.Save();
+    }
+
+    /// <summary>Sets the timer from the time left the game shows.</summary>
+    public void SyncTimer(DateTime endsUtc)
+    {
+        if (config.Feeding is not { } state)
+            return;
+
+        var first = endsUtc - ColorDelay;
+        if (state.FirstFedUtc is { } known && (known - first).Duration() < TimeSpan.FromMinutes(2))
+            return;
+
+        state.FirstFedUtc = first;
         config.Save();
     }
 

@@ -1,4 +1,6 @@
 using ChocoboColors.Coloring;
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Chat;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
@@ -6,6 +8,7 @@ using Lumina.Excel.Sheets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace ChocoboColors.Game;
 
@@ -32,6 +35,14 @@ public sealed class FeedWatcher : IDisposable
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
+    // The stable's chocobo window: "Plumage change possible in <time>." and a flag that's 1 while a cycle runs.
+    private const string TendAddon = "HousingMyChocobo";
+    private const int TendCycleTextIndex = 2;
+    private const int TendCycleFlagIndex = 4;
+
+    // How long after a fruit leaves the inventory its feeding may still be on the way.
+    private static readonly TimeSpan InFlight = TimeSpan.FromSeconds(10);
+
     // Messages of one feeding arrive within a few milliseconds; wait a moment so the whole batch is in.
     private static readonly TimeSpan BatchDelay = TimeSpan.FromSeconds(1);
 
@@ -44,6 +55,10 @@ public sealed class FeedWatcher : IDisposable
     private readonly List<(uint Id, int Fruit)> batch = [];
     private DateTime batchAt;
     private readonly List<(int Fruit, DateTime At)> drops = [];
+    private DateTime lastDropAt;
+
+    // What the Tend to Chocobo window last said about the feeding cycle, until it's been applied.
+    private (bool Running, TimeSpan? Left, DateTime At)? cycleReading;
     private DateTime nextPoll;
     private int[]? lastCounts;
     private bool? wasInStable;
@@ -69,10 +84,13 @@ public sealed class FeedWatcher : IDisposable
 
         Plugin.Framework.Update += OnUpdate;
         Plugin.ChatGui.LogMessage += OnLogMessage;
+        Plugin.AddonLifecycle.RegisterListener(AddonEvent.PostSetup, TendAddon, OnTendValues);
+        Plugin.AddonLifecycle.RegisterListener(AddonEvent.PostRefresh, TendAddon, OnTendValues);
     }
 
     public void Dispose()
     {
+        Plugin.AddonLifecycle.UnregisterListener(OnTendValues);
         Plugin.ChatGui.LogMessage -= OnLogMessage;
         Plugin.Framework.Update -= OnUpdate;
     }
@@ -117,6 +135,64 @@ public sealed class FeedWatcher : IDisposable
 
         // Named something, just not a color fruit (a Krakka Root for training, say).
         return sawItem ? -2 : -1;
+    }
+
+    private void OnTendValues(AddonEvent type, AddonArgs args)
+    {
+        IEnumerable<Dalamud.Game.NativeWrapper.AtkValuePtr>? values = args switch
+        {
+            AddonSetupArgs s => s.AtkValueEnumerable,
+            AddonRefreshArgs r => r.AtkValueEnumerable,
+            _ => null,
+        };
+        if (values is null)
+            return;
+
+        var list = values.Take(TendCycleFlagIndex + 1).Select(v => v.GetValue()).ToList();
+        if (list.Count <= TendCycleFlagIndex || list[TendCycleFlagIndex] is not int flag)
+            return;
+
+        var text = list[TendCycleTextIndex]?.ToString() ?? "";
+        var running = flag != 0 || text.Length > 0;
+        cycleReading = (running, running ? ParseTimeLeft(text) : null, DateTime.UtcNow);
+        Plugin.Log.Debug($"Tend to Chocobo: cycle flag {flag}, \"{text}\"");
+    }
+
+    private void ApplyCycle(bool running, TimeSpan? left, DateTime at, DateTime now)
+    {
+        var state = feeding.Current;
+        if (running)
+        {
+            DateTime? ends = left is { } l ? at + l : null;
+            if (state is null)
+                feeding.BeginUnseenCycle(ends);
+            else if (ends is { } e)
+                feeding.SyncTimer(e);
+        }
+        else if (state is { LemonFed: false })
+        {
+            // The plugin thinks a feeding is running, but the game has none: it ended or was cancelled.
+            var over = state.FirstFedUtc is { } first && first + Feeding.ColorDelay <= now;
+            feeding.Finish(over ? "The feeding cycle is over." : "The game shows no feeding running any more, so the list was cleared.");
+        }
+    }
+
+    /// <summary>The time in "Plumage change possible in 5h 59m.": hours then minutes, or one number with its unit.</summary>
+    private static TimeSpan? ParseTimeLeft(string text)
+    {
+        var numbers = Regex.Matches(text, @"(\d+)\s*([^\d\s.,]*)").Select(m => (Value: int.Parse(m.Groups[1].Value), Unit: m.Groups[2].Value.ToLowerInvariant())).ToList();
+        if (numbers.Count >= 2)
+            return TimeSpan.FromHours(numbers[0].Value) + TimeSpan.FromMinutes(numbers[1].Value);
+        if (numbers.Count == 1)
+        {
+            var (value, unit) = numbers[0];
+            if (unit.StartsWith('h') || unit.StartsWith("std") || unit.StartsWith('時'))
+                return TimeSpan.FromHours(value);
+            if (unit.StartsWith('m') || unit.StartsWith('分'))
+                return TimeSpan.FromMinutes(value);
+        }
+
+        return null;
     }
 
     private void ProcessBatch(DateTime now)
@@ -198,13 +274,20 @@ public sealed class FeedWatcher : IDisposable
         if (batch.Count > 0 && now - batchAt >= BatchDelay)
             ProcessBatch(now);
 
+        // Act on what the window said only once no feeding is in flight: a fruit picked a moment ago is confirmed
+        // about six seconds later, and the window may already show the cycle it starts.
+        if (cycleReading is { } reading && batch.Count == 0 && now - lastDropAt > InFlight)
+        {
+            cycleReading = null;
+            ApplyCycle(reading.Running, reading.Left, reading.At, now);
+        }
+
         if (now < nextPoll)
             return;
         nextPoll = now + PollInterval;
 
         var loggedIn = Plugin.ClientState.IsLoggedIn;
         feeding.LiveStainId = GameReader.ReadCurrentStainId();
-        feeding.RawReadings = loggedIn ? GameReader.Describe() : "";
 
         if (!loggedIn || Plugin.Condition[ConditionFlag.BetweenAreas] || Plugin.Condition[ConditionFlag.BetweenAreas51])
         {
@@ -231,7 +314,10 @@ public sealed class FeedWatcher : IDisposable
             for (var i = 0; i < counts.Length; i++)
             {
                 for (var d = counts[i]; d < lastCounts[i]; d++)
+                {
                     drops.Add((i, now));
+                    lastDropAt = now;
+                }
             }
         }
 

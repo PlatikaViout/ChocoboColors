@@ -19,7 +19,6 @@ public sealed class MainWindow : Window
     private static readonly Vector4 Warn = new(1f, 0.45f, 0.4f, 1f);
     private static readonly Vector4 Good = new(0.55f, 0.9f, 0.5f, 1f);
     private static readonly Vector4 Accent = new(1f, 0.8f, 0.3f, 1f);
-    private static readonly Vector4[] ChannelColors = [new(0.85f, 0.28f, 0.23f, 1f), new(0.31f, 0.62f, 0.23f, 1f), new(0.23f, 0.44f, 0.85f, 1f)];
 
     private readonly Configuration config;
     private readonly Feeding feeding;
@@ -73,7 +72,7 @@ public sealed class MainWindow : Window
             ImGui.SameLine();
             ImGui.TextUnformatted(from.Name);
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip($"Your chocobo now: {from.Rgb}\n{(config.CurrentSetByHand ? "Set by hand" : "Read from the game")}");
+                ImGui.SetTooltip(config.CurrentSetByHand ? "Your chocobo's color, set by hand in the settings." : "Your chocobo's color, read from the game.");
         }
         else
         {
@@ -201,14 +200,6 @@ public sealed class MainWindow : Window
             config.OpenWithStable = withStable;
             config.Save();
         }
-
-        ImGui.Separator();
-        using (ImRaii.PushColor(ImGuiCol.Text, Dim))
-        {
-            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 300 * ImGuiHelpers.GlobalScale);
-            ImGui.TextUnformatted($"Raw readings:\n{feeding.RawReadings}");
-            ImGui.PopTextWrapPos();
-        }
     }
 
     private void SetTarget(byte stainId, RecipeMode mode)
@@ -233,6 +224,17 @@ public sealed class MainWindow : Window
             DrawTimer(s);
             if (ImGui.Button("Clear"))
                 feeding.Clear();
+            return;
+        }
+
+        if (s is { UnknownEarlier: true })
+        {
+            Wrapped(Warn, "Your chocobo is already in a feeding cycle the plugin didn't see, so it doesn't know which fruits went in.");
+            DrawTimer(s);
+            Wrapped(Dim, s.FirstFedUtc is null
+                ? "Wait for the new color, then the plugin can plan the next one. Open Tend to Chocobo to see when it's ready."
+                : "Wait for the new color, then the plugin can plan the next one.");
+            Wrapped(Dim, "To start over now instead, fetch your chocobo from the stable: that cancels the cycle and the fruits already fed.");
             return;
         }
 
@@ -304,7 +306,12 @@ public sealed class MainWindow : Window
         if (left.Any(n => n > 0))
             DrawFruitTable(left);
 
-        DrawDetails(s, view, target);
+        if (s is not null && !view.Failed)
+        {
+            var snap = Table.Colors[Math.Clamp(Table.Solver.Nearest(view.Running), 0, Table.Colors.Count - 1)];
+            Wrapped(Dim, $"If you stop now, it becomes {snap.Name}.");
+        }
+
         DrawSteps(s, view);
     }
 
@@ -400,25 +407,6 @@ public sealed class MainWindow : Window
             ImGui.SetTooltip("Removes the last fruit from the list.");
     }
 
-    private void DrawDetails(FeedingState? s, Feeding.PlanView view, ColorTable.PlumageColor target)
-    {
-        using var node = ImRaii.TreeNode("Color values");
-        if (!node)
-            return;
-
-        DrawBars(view.Running, target.Rgb);
-        if (s is null)
-        {
-            var end = view.Steps.Length > 0 ? view.Steps[^1].Value : view.Running;
-            Wrapped(Dim, $"Ends at {end}, which snaps to {target.Name} ({target.Rgb}).");
-        }
-        else
-        {
-            var snap = Table.Colors[Math.Clamp(Table.Solver.Nearest(view.Running), 0, Table.Colors.Count - 1)];
-            Wrapped(Dim, $"Started from {view.StartColor.Name}. If you stop now, it becomes {snap.Name}.");
-        }
-    }
-
     private void DrawSteps(FeedingState? s, Feeding.PlanView view)
     {
         var steps = view.Steps;
@@ -498,30 +486,6 @@ public sealed class MainWindow : Window
                 ImGui.TextColored(Dim, "–");
             else
                 ImGui.TextColored(have[i] >= counts[i] ? Good : Warn, have[i].ToString());
-        }
-    }
-
-    private static void DrawBars(Rgb value, Rgb target)
-    {
-        string[] names = ["R", "G", "B"];
-        var width = ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize("R 000  ").X;
-        var height = ImGui.GetTextLineHeight() * 0.6f;
-        for (var c = 0; c < 3; c++)
-        {
-            ImGui.TextUnformatted(names[c]);
-            ImGui.SameLine();
-            var pos = ImGui.GetCursorScreenPos();
-            var y = pos.Y + (ImGui.GetTextLineHeight() - height) / 2;
-            ImGui.SetCursorScreenPos(new Vector2(pos.X, y));
-            using (ImRaii.PushColor(ImGuiCol.PlotHistogram, ChannelColors[c]))
-                ImGui.ProgressBar(Math.Clamp(value[c] / 255f, 0f, 1f), new Vector2(width, height), "");
-
-            // Target tick.
-            var x = pos.X + width * Math.Clamp(target[c] / 255f, 0f, 1f);
-            ImGui.GetWindowDrawList().AddLine(new Vector2(x, y - 2), new Vector2(x, y + height + 2), 0xFFFFFFFF, 2f * ImGuiHelpers.GlobalScale);
-            ImGui.SameLine();
-            ImGui.SetCursorScreenPos(new Vector2(ImGui.GetCursorScreenPos().X, pos.Y));
-            ImGui.TextColored(value[c] is < 0 or > 255 ? Warn : new Vector4(1f), value[c].ToString());
         }
     }
 

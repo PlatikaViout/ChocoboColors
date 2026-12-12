@@ -1,7 +1,6 @@
 using ChocoboColors.Coloring;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
-using System.Text;
 
 namespace ChocoboColors.Game;
 
@@ -12,7 +11,6 @@ public static unsafe class GameReader
     // color the chocobo has now. Byte 0x40, which ClientStructs names CurrentColorStainId, is the color it had
     // before its last change (byte 0x44 held the same value).
     private const int CurrentStainOffset = 0x45;
-    private const int PreviousStainOffset = 0x40;
 
     /// <summary>The chocobo's current color as a Stain row id; 0 when the game hasn't loaded it.</summary>
     public static byte ReadCurrentStainId() => ReadCompanionByte(CurrentStainOffset);
@@ -31,20 +29,6 @@ public static unsafe class GameReader
     {
         var ps = PlayerState.Instance();
         return ps != null && ps->IsPlayerStateFlagSet(PlayerStateFlag.IsBuddyInStable);
-    }
-
-    /// <summary>The raw companion bytes around the colors, for the window's troubleshooting tooltip.</summary>
-    public static string Describe()
-    {
-        var ui = UIState.Instance();
-        if (ui == null)
-            return "";
-
-        var info = (byte*)&ui->Buddy.CompanionInfo;
-        var sb = new StringBuilder($"current (0x45) = {info[CurrentStainOffset]}, previous (0x40) = {info[PreviousStainOffset]}\nbytes 0x34-0x4F: ");
-        for (var i = 0x34; i < 0x50; i++)
-            sb.Append($"{info[i]:X2}");
-        return sb.ToString();
     }
 
     /// <summary>How many of each fruit are in the inventory (NQ and HQ), indexed like <see cref="Fruit.All"/>; null when unavailable.</summary>
