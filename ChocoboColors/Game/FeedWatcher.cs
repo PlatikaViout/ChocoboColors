@@ -155,7 +155,8 @@ public sealed class FeedWatcher : IDisposable
         var text = list[TendCycleTextIndex]?.ToString() ?? "";
         var running = flag != 0 || text.Length > 0;
         cycleReading = (running, running ? ParseTimeLeft(text) : null, DateTime.UtcNow);
-        Plugin.Log.Debug($"Tend to Chocobo: cycle flag {flag}, \"{text}\"");
+        feeding.TendReading = $"cycle flag {flag}, \"{text}\" at {DateTime.Now:HH:mm:ss}";
+        Plugin.Log.Debug($"Tend to Chocobo: {feeding.TendReading}");
     }
 
     private void ApplyCycle(bool running, TimeSpan? left, DateTime at, DateTime now)

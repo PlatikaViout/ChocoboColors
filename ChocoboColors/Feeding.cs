@@ -44,6 +44,9 @@ public sealed class Feeding
     /// <summary>The chocobo's current color as read from the game (0 = not loaded).</summary>
     public byte LiveStainId { get; internal set; }
 
+    /// <summary>What Tend to Chocobo last said about the feeding cycle, for the debug info.</summary>
+    public string TendReading { get; internal set; } = "not opened yet";
+
     /// <summary>How the last feeding ended, shown until the next one starts.</summary>
     public string? LastNews { get; private set; }
 

@@ -24,6 +24,7 @@ public sealed class MainWindow : Window
     private readonly Feeding feeding;
     private readonly Game.AutoFeeder autoFeeder;
     private readonly (string Name, uint Icon)[] fruitInfo;
+    private DateTime copiedAt;
 
     // Step the list last scrolled to, so it follows the feeding without fighting the mouse wheel.
     private int scrolledTo = -1;
@@ -200,6 +201,43 @@ public sealed class MainWindow : Window
             config.OpenWithStable = withStable;
             config.Save();
         }
+
+        ImGui.Separator();
+        if (ImGui.Button("Copy debug info"))
+        {
+            ImGui.SetClipboardText(DebugInfo());
+            copiedAt = DateTime.UtcNow;
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Copies what the plugin reads from the game, to paste into a bug report.");
+
+        if (DateTime.UtcNow - copiedAt < TimeSpan.FromSeconds(3))
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Dim, "Copied.");
+        }
+    }
+
+    private string DebugInfo()
+    {
+        var version = typeof(MainWindow).Assembly.GetName().Version;
+        var live = feeding.LiveStainId;
+        var liveName = Table.TryGetByStain(live, out var lc) ? lc.Name : "unknown";
+        var handName = Table.TryGetByStain(config.HandSetStainId, out var hc) ? hc.Name : "none";
+        var targetName = Table.TryGetByStain(config.TargetStainId, out var tc) ? tc.Name : "none";
+        var counts = feeding.FruitCounts is { } fc ? string.Join(", ", fc) : "unknown";
+        var state = feeding.Current is { } s ? System.Text.Json.JsonSerializer.Serialize(s) : "none";
+        return $"""
+            Chocobo Colors {version}
+            Color: {live} ({liveName}), {Game.GameReader.DescribeColorBytes()}
+            In stable: {Game.GameReader.IsChocoboInStable()}
+            Set by hand: {config.CurrentSetByHand} ({handName}); target: {targetName}, {config.Mode}
+            Fruit in inventory (apple, pear, berries, plum, valfruit, pineapple): {counts}
+            Tend to Chocobo: {feeding.TendReading}
+            Feeding: {state}
+            Auto feed: {autoFeeder.Status}
+            """;
     }
 
     private void SetTarget(byte stainId, RecipeMode mode)

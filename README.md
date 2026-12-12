@@ -74,7 +74,8 @@ This is the community model, not a formula from Square Enix: each fruit moves R,
 
 ## How it works
 
-- **Current color:** byte `0x45` of `UIState → Buddy → CompanionInfo` (a Stain row). ClientStructs names byte `0x40` `CurrentColorStainId`, but in game that byte holds the color before the last change.
+- **Current color:** byte `0x45` of `UIState → Buddy → CompanionInfo` (a Stain row), or byte `0x40` when `0x45` is 0. After a color change, `0x45` held the new color while `0x40` (ClientStructs: `CurrentColorStainId`) still held the old one. On a character that hadn't had a change, `0x45` was 0 and `0x40` held the color.
+- **Bug reports:** the settings (cog) have **Copy debug info**, which copies the color bytes, the feeding state and what Tend to Chocobo last showed.
 - **Opening with Tend to Chocobo:** the stable's chocobo window is the `HousingMyChocobo` addon.
 - **Running cycle:** `HousingMyChocobo` value 4 is 1 while a feeding cycle runs, and value 2 holds "Plumage change possible in <time>." (Addon row 6545). The plugin reads both when the window opens. A cycle it didn't see makes it wait for the new color; a running cycle sets its timer; no cycle clears a list it still had. It acts on the window only once no fruit is on its way (10 seconds after a fruit leaves the inventory), so a fruit fed a moment ago doesn't look like an unseen cycle.
 - **Feeding detection:** the game's log messages arrive about six seconds after a fruit is picked. LogMessage 4495 "devours the <fruit>" names the fruit; 4643 "ready for change in 6 hours" starts a new sequence and 4644 "ready for change in <time>" continues it. If a confirmed fruit isn't named, the plugin takes a fruit that left the inventory in the 15 seconds before, so selling or moving fruit isn't counted. 4668 "will no longer change" marks the sequence as failed, 4642 is a Han Lemon, and 4497 / 4499 end it, as does fetching the chocobo from the stable (`PlayerStateFlag.IsBuddyInStable`).
