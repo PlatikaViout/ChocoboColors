@@ -35,7 +35,8 @@ public sealed class FeedWatcher : IDisposable
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
-    // The stable's chocobo window: "Plumage change possible in <time>." and a flag that's 1 while a cycle runs.
+    // The stable's chocobo window: "Plumage change possible in <time>." while a cycle runs, empty otherwise. Value 4
+    // isn't a cycle flag: it was 1 right after feeding, but 0 when the window was opened later in the same cycle.
     private const string TendAddon = "HousingMyChocobo";
     private const int TendCycleTextIndex = 2;
     private const int TendCycleFlagIndex = 4;
@@ -56,6 +57,11 @@ public sealed class FeedWatcher : IDisposable
     private DateTime batchAt;
     private readonly List<(int Fruit, DateTime At)> drops = [];
     private DateTime lastDropAt;
+
+    // Fruit auto feed counted without the game's confirmation because it left the inventory. A confirmation that
+    // turns up later is for one of these, not a new fruit.
+    private readonly List<(int Fruit, DateTime At)> unconfirmed = [];
+    private static readonly TimeSpan LateConfirmation = TimeSpan.FromMinutes(2);
 
     // What the Tend to Chocobo window last said about the feeding cycle, until it's been applied.
     private (bool Running, TimeSpan? Left, DateTime At)? cycleReading;
@@ -137,6 +143,19 @@ public sealed class FeedWatcher : IDisposable
         return sawItem ? -2 : -1;
     }
 
+    /// <summary>
+    /// Auto feed fed this fruit and it left the inventory, but the game's confirmation didn't come: count it anyway,
+    /// so feeding again doesn't repeat it.
+    /// </summary>
+    public void RecordWithoutConfirmation(int fruit)
+    {
+        var drop = drops.FindIndex(d => d.Fruit == fruit);
+        if (drop >= 0)
+            drops.RemoveAt(drop);
+        unconfirmed.Add((fruit, DateTime.UtcNow));
+        feeding.RecordFed(fruit);
+    }
+
     private void OnTendValues(AddonEvent type, AddonArgs args)
     {
         IEnumerable<Dalamud.Game.NativeWrapper.AtkValuePtr>? values = args switch
@@ -149,13 +168,14 @@ public sealed class FeedWatcher : IDisposable
             return;
 
         var list = values.Take(TendCycleFlagIndex + 1).Select(v => v.GetValue()).ToList();
+        // Value 4 is a number once the window is filled in; the text is empty when no cycle runs.
         if (list.Count <= TendCycleFlagIndex || list[TendCycleFlagIndex] is not int flag)
             return;
 
         var text = list[TendCycleTextIndex]?.ToString() ?? "";
-        var running = flag != 0 || text.Length > 0;
+        var running = text.Trim().Length > 0;
         cycleReading = (running, running ? ParseTimeLeft(text) : null, DateTime.UtcNow);
-        feeding.TendReading = $"cycle flag {flag}, \"{text}\" at {DateTime.Now:HH:mm:ss}";
+        feeding.TendReading = $"\"{text}\", value 4 = {flag}, at {DateTime.Now:HH:mm:ss}";
         Plugin.Log.Debug($"Tend to Chocobo: {feeding.TendReading}");
     }
 
@@ -213,7 +233,10 @@ public sealed class FeedWatcher : IDisposable
         if (ids.Contains(OriginalHue))
             feeding.Finish("Your chocobo's feathers are back to Desert Yellow.");
 
-        if (ids.Contains(FirstFruit))
+        // A late "first fruit" message for a fruit already counted without it mustn't restart the list.
+        unconfirmed.RemoveAll(u => now - u.At > LateConfirmation);
+        var lateStart = unconfirmed.Count > 0 && feeding.Current is { LemonFed: false };
+        if (ids.Contains(FirstFruit) && !lateStart)
             feeding.BeginSession();
         else if (ids.Contains(LaterFruit) && feeding.Current is null or { LemonFed: true })
             feeding.BeginSession(unknownEarlier: true);
@@ -246,6 +269,14 @@ public sealed class FeedWatcher : IDisposable
 
         foreach (var fruit in eaten)
         {
+            var late = fruit >= 0 ? unconfirmed.FindIndex(u => u.Fruit == fruit) : unconfirmed.Count - 1;
+            if (late >= 0)
+            {
+                Plugin.Log.Information($"Late confirmation for fruit {unconfirmed[late].Fruit}: it's already on the list.");
+                unconfirmed.RemoveAt(late);
+                continue;
+            }
+
             if (fruit >= 0)
                 feeding.RecordFed(fruit);
             else

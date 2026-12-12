@@ -56,6 +56,9 @@ public sealed unsafe class AutoFeeder : IDisposable
     private int slot;
     private int fedThisRun;
 
+    // How many of the fruit were in the inventory when it was fed, to tell whether it was eaten without the game's message.
+    private int? countBefore;
+
     // The inventory window in "select an item to feed" mode (0 = not in that mode) and the label of its Feed entry.
     private uint feedModeAddonId;
     private string? feedModeLabel;
@@ -345,6 +348,7 @@ public sealed unsafe class AutoFeeder : IDisposable
                 Plugin.Log.Information($"[autofeed] item menu: Feed (entry {index})");
                 eaten = null;
                 refused = null;
+                countBefore = GameReader.ReadFruitCounts()?[fruit];
                 var values = stackalloc AtkValue[5];
                 new Span<AtkValue>(values, 5).Clear();
                 values[0].SetInt(0);
@@ -373,7 +377,19 @@ public sealed unsafe class AutoFeeder : IDisposable
                 }
                 else if (timedOut)
                 {
-                    Stop("Stopped: the game didn't confirm the feeding.", true);
+                    // The chat confirmation went missing, but the fruit is gone from the inventory: it was eaten.
+                    var countNow = GameReader.ReadFruitCounts()?[fruit];
+                    if (countBefore is { } before && countNow is { } after && after < before)
+                    {
+                        Plugin.Log.Information($"[autofeed] no confirmation for {fruitNames[fruit]}, but it left the inventory ({before} -> {after}): counted it");
+                        watcher.RecordWithoutConfirmation(fruit);
+                        fedThisRun++;
+                        Enter(Step.WaitWindow, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(500));
+                    }
+                    else
+                    {
+                        Stop("Stopped: the game didn't confirm the feeding, and the fruit is still in your inventory.", true);
+                    }
                 }
 
                 return;
